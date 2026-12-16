@@ -361,8 +361,8 @@ impl<'a, T, R> From<&'a mut R> for MaybeOwnedMut<'a, T, R> {
     }
 }
 
-impl<'a, T: ToOwned<Owned = T>> From<Cow<'a, T>> for MaybeOwned<'a, T> {
-    fn from(cow: Cow<'a, T>) -> MaybeOwned<'a, T> {
+impl<'a, T, R: ToOwned<Owned = T>> From<Cow<'a, R>> for MaybeOwned<'a, T, R> {
+    fn from(cow: Cow<'a, R>) -> MaybeOwned<'a, T, R> {
         match cow {
             Cow::Owned(v) => MaybeOwned::Owned(v),
             Cow::Borrowed(v) => MaybeOwned::Borrowed(v),
@@ -370,8 +370,8 @@ impl<'a, T: ToOwned<Owned = T>> From<Cow<'a, T>> for MaybeOwned<'a, T> {
     }
 }
 
-impl<'a, T: ToOwned<Owned = T>> From<MaybeOwned<'a, T>> for Cow<'a, T> {
-    fn from(container: MaybeOwned<'a, T>) -> Cow<'a, T> {
+impl<'a, T, R: ToOwned<Owned = T>> From<MaybeOwned<'a, T, R>> for Cow<'a, R> {
+    fn from(container: MaybeOwned<'a, T, R>) -> Cow<'a, R> {
         match container {
             MaybeOwned::Owned(v) => Cow::Owned(v),
             MaybeOwned::Borrowed(v) => Cow::Borrowed(v),
@@ -379,7 +379,7 @@ impl<'a, T: ToOwned<Owned = T>> From<MaybeOwned<'a, T>> for Cow<'a, T> {
     }
 }
 
-impl<T: Clone> Clone for MaybeOwned<'_, T> {
+impl<T: Clone, R> Clone for MaybeOwned<'_, T, R> {
     fn clone(&self) -> Self {
         match self {
             Self::Owned(v) => Self::Owned(v.clone()),
