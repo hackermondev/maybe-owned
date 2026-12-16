@@ -142,12 +142,14 @@ use std::str::FromStr;
 /// far reaching specialization in rust and is therefore not done
 /// for now.
 #[derive(Debug)]
-pub enum MaybeOwned<'a, T: 'a> {
+pub enum MaybeOwned<'a, T: 'a, R: 'a = T> {
     /// owns T
     Owned(T),
     /// has a reference to T
-    Borrowed(&'a T),
+    Borrowed(&'a R),
 }
+
+pub type MaybeOwnedWithoutAltBorrow<'a, T> = MaybeOwned<'a, T>;
 
 /// This type is basically the same as `MaybeOwned`,
 /// but works with mutable references.
@@ -163,16 +165,18 @@ pub enum MaybeOwned<'a, T: 'a> {
 /// can directly use `+=` on the `&mut` contained in the
 /// `Borrowed` variant!
 #[derive(Debug)]
-pub enum MaybeOwnedMut<'a, T: 'a> {
+pub enum MaybeOwnedMut<'a, T: 'a, R: 'a = T> {
     /// owns T
     Owned(T),
     /// has a reference to T
-    Borrowed(&'a mut T),
+    Borrowed(&'a mut R),
 }
+
+pub type MaybeOwnedMutWithoutAltBorrow<'a, T> = MaybeOwnedMut<'a, T>;
 
 macro_rules! common_impls {
     ($Name:ident) => {
-        impl<T> $Name<'_, T> {
+        impl<T, R> $Name<'_, T, R> {
             /// Returns true if the data is owned else false.
             pub fn is_owned(&self) -> bool {
                 match self {
@@ -180,7 +184,9 @@ macro_rules! common_impls {
                     Self::Borrowed(_) => false,
                 }
             }
+        }
 
+        impl<T> $Name<'_, T> {
             /// Returns a new `MaybeOwned::Borrowed` without cloning the data.
             pub fn to_ref(&self) -> MaybeOwned<'_, T> {
                 match self {
@@ -190,14 +196,14 @@ macro_rules! common_impls {
             }
         }
 
-        impl<T: Clone> $Name<'_, T> {
+        impl<T: Clone, R: ToOwned<Owned = T>> $Name<'_, T, R> {
             /// Return the contained data in it's owned form.
             ///
             /// If it's borrowed this will clone it.
             pub fn into_owned(self) -> T {
                 match self {
                     Self::Owned(v) => v,
-                    Self::Borrowed(v) => v.clone(),
+                    Self::Borrowed(v) => v.to_owned(),
                 }
             }
 
@@ -234,7 +240,7 @@ macro_rules! common_impls {
                 match self {
                     Self::Owned(v) => v,
                     Self::Borrowed(v) => {
-                        *self = Self::Owned(v.clone());
+                        *self = Self::Owned(v.to_owned());
                         match self {
                             Self::Owned(v) => v,
                             Self::Borrowed(..) => unreachable!(),
@@ -244,36 +250,45 @@ macro_rules! common_impls {
             }
         }
 
-        impl<T> Deref for $Name<'_, T> {
-            type Target = T;
+        impl<T, R> Deref for $Name<'_, T, R>
+        where
+            T: Borrow<R>,
+        {
+            type Target = R;
 
-            fn deref(&self) -> &T {
+            fn deref(&self) -> &R {
                 match self {
-                    Self::Owned(v) => v,
+                    Self::Owned(v) => v.borrow(),
                     Self::Borrowed(v) => v,
                 }
             }
         }
 
-        impl<T> AsRef<T> for $Name<'_, T> {
-            fn as_ref(&self) -> &T {
+        impl<T, R> AsRef<R> for $Name<'_, T, R>
+        where
+            T: Borrow<R>,
+        {
+            fn as_ref(&self) -> &R {
                 self
             }
         }
 
-        impl<T> From<T> for $Name<'_, T> {
+        impl<T> From<T> for $Name<'_, T, T> {
             fn from(v: T) -> Self {
                 Self::Owned(v)
             }
         }
 
-        impl<T> Borrow<T> for $Name<'_, T> {
-            fn borrow(&self) -> &T {
+        impl<T, R> Borrow<R> for $Name<'_, T, R>
+        where
+            T: Borrow<R>,
+        {
+            fn borrow(&self) -> &R {
                 self
             }
         }
 
-        impl<T: Default> Default for $Name<'_, T> {
+        impl<T: Default, R> Default for $Name<'_, T, R> {
             fn default() -> Self {
                 Self::Owned(T::default())
             }
@@ -288,7 +303,7 @@ macro_rules! common_impls {
 
         impl<'a, T: Eq> Eq for $Name<'a, T> {}
 
-        impl<T: FromStr> FromStr for $Name<'_, T> {
+        impl<T: FromStr, R> FromStr for $Name<'_, T, R> {
             type Err = T::Err;
 
             fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -310,19 +325,22 @@ macro_rules! common_impls {
             }
         }
 
-        impl<T: Hash> Hash for $Name<'_, T> {
+        impl<T, R: Hash> Hash for $Name<'_, T, R>
+        where
+            T: Borrow<R>,
+        {
             #[inline]
             fn hash<H: Hasher>(&self, state: &mut H) {
                 Hash::hash(self.deref(), state)
             }
         }
 
-        impl<'a, T: fmt::Display> fmt::Display for $Name<'a, T> {
+        impl<'a, T, R: fmt::Display> fmt::Display for $Name<'a, T, R>
+        where
+            T: Borrow<R>,
+        {
             fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                match self {
-                    Self::Owned(o) => fmt::Display::fmt(o, f),
-                    Self::Borrowed(b) => fmt::Display::fmt(b, f),
-                }
+                fmt::Display::fmt(self.deref(), f)
             }
         }
     };
@@ -331,14 +349,14 @@ macro_rules! common_impls {
 common_impls!(MaybeOwned);
 common_impls!(MaybeOwnedMut);
 
-impl<'a, T> From<&'a T> for MaybeOwned<'a, T> {
-    fn from(v: &'a T) -> Self {
+impl<'a, T, R> From<&'a R> for MaybeOwned<'a, T, R> {
+    fn from(v: &'a R) -> Self {
         Self::Borrowed(v)
     }
 }
 
-impl<'a, T> From<&'a mut T> for MaybeOwnedMut<'a, T> {
-    fn from(v: &'a mut T) -> Self {
+impl<'a, T, R> From<&'a mut R> for MaybeOwnedMut<'a, T, R> {
+    fn from(v: &'a mut R) -> Self {
         Self::Borrowed(v)
     }
 }
@@ -370,7 +388,7 @@ impl<T: Clone> Clone for MaybeOwned<'_, T> {
     }
 }
 
-impl<T> MaybeOwned<'_, T> {
+impl<T, R> MaybeOwned<'_, T, R> {
     /// Returns a `&mut` if possible.
     ///
     /// If the internal representation is borrowed (`&T`) then
@@ -383,10 +401,13 @@ impl<T> MaybeOwned<'_, T> {
     }
 }
 
-impl<T> DerefMut for MaybeOwnedMut<'_, T> {
-    fn deref_mut(&mut self) -> &mut T {
+impl<T, R> DerefMut for MaybeOwnedMut<'_, T, R>
+where
+    T: BorrowMut<R>,
+{
+    fn deref_mut(&mut self) -> &mut R {
         match self {
-            Self::Owned(v) => v,
+            Self::Owned(v) => v.borrow_mut(),
             Self::Borrowed(v) => v,
         }
     }
@@ -423,19 +444,21 @@ mod tests {
 
     type TestType = Vec<()>;
 
-    fn with_into<'a, I: Into<MaybeOwned<'a, TestType>>>(v: I) -> MaybeOwned<'a, TestType> {
+    fn with_into<'a, I: Into<MaybeOwnedWithoutAltBorrow<'a, TestType>>>(
+        v: I,
+    ) -> MaybeOwnedWithoutAltBorrow<'a, TestType> {
         v.into()
     }
 
     #[test]
     fn is_owned() {
         let data = TestType::default();
-        assert!(MaybeOwned::Owned(data).is_owned());
+        assert!(MaybeOwnedWithoutAltBorrow::Owned(data).is_owned());
     }
 
     #[test]
     fn make_owned() {
-        let mut a = MaybeOwned::Borrowed(&12u8);
+        let mut a = MaybeOwnedWithoutAltBorrow::Borrowed(&12u8);
         assert!(!a.is_owned());
         a.make_owned();
         assert!(a.is_owned());
@@ -457,21 +480,21 @@ mod tests {
 
     #[test]
     fn clone_owned() {
-        let maybe = MaybeOwned::<TestType>::default();
+        let maybe = MaybeOwnedWithoutAltBorrow::<TestType>::default();
         assert!(maybe.clone().is_owned());
     }
 
     #[test]
     fn clone_borrow() {
         let data = TestType::default();
-        let maybe: MaybeOwned<TestType> = (&data).into();
+        let maybe: MaybeOwnedWithoutAltBorrow<TestType> = (&data).into();
         assert!(!maybe.clone().is_owned());
     }
 
     #[test]
     fn into_inner() {
         let data = vec![1u32, 2];
-        let maybe: MaybeOwned<Vec<u32>> = (&data).into();
+        let maybe: MaybeOwnedWithoutAltBorrow<Vec<u32>> = (&data).into();
         assert_eq!(data, maybe.into_owned());
     }
 
@@ -479,7 +502,7 @@ mod tests {
     fn has_default() {
         #[derive(Default)]
         struct TestType(u8);
-        let _x: MaybeOwned<TestType> = Default::default();
+        let _x: MaybeOwnedWithoutAltBorrow<TestType> = Default::default();
     }
 
     #[test]
@@ -491,16 +514,16 @@ mod tests {
 
     #[test]
     fn has_deref() {
-        let a = MaybeOwned::Owned(vec![1u8]);
+        let a = MaybeOwnedWithoutAltBorrow::Owned(vec![1u8]);
         let _ = a.len();
 
-        let a = MaybeOwnedMut::Owned(vec![1u8]);
+        let a = MaybeOwnedMutWithoutAltBorrow::Owned(vec![1u8]);
         let _ = a.len();
     }
 
     #[test]
     fn has_deref_mut() {
-        let mut a = MaybeOwnedMut::Owned(vec![1u8]);
+        let mut a = MaybeOwnedMutWithoutAltBorrow::Owned(vec![1u8]);
         a[0] = 12u8;
     }
 
@@ -510,9 +533,9 @@ mod tests {
         struct TestType(f32);
 
         let n = TestType(33.0);
-        let a = MaybeOwned::Owned(TestType(42.0));
-        let b = MaybeOwned::Borrowed(&n);
-        let c = MaybeOwned::Owned(TestType(33.0));
+        let a = MaybeOwnedWithoutAltBorrow::Owned(TestType(42.0));
+        let b = MaybeOwnedWithoutAltBorrow::Borrowed(&n);
+        let c = MaybeOwnedWithoutAltBorrow::Owned(TestType(33.0));
 
         assert_eq!(a == b, false);
         assert_eq!(b == c, true);
@@ -525,9 +548,9 @@ mod tests {
         struct TestType(i32);
 
         let n = TestType(33);
-        let a = MaybeOwned::Owned(TestType(42));
-        let b = MaybeOwned::Borrowed(&n);
-        let c = MaybeOwned::Owned(TestType(33));
+        let a = MaybeOwnedWithoutAltBorrow::Owned(TestType(42));
+        let b = MaybeOwnedWithoutAltBorrow::Borrowed(&n);
+        let c = MaybeOwnedWithoutAltBorrow::Owned(TestType(33));
 
         assert_eq!(a == b, false);
         assert_eq!(b == c, true);
@@ -540,9 +563,9 @@ mod tests {
         struct TestType(f32);
 
         let n = TestType(33.0);
-        let a = MaybeOwned::Owned(TestType(42.0));
-        let b = MaybeOwned::Borrowed(&n);
-        let c = MaybeOwned::Owned(TestType(33.0));
+        let a = MaybeOwnedWithoutAltBorrow::Owned(TestType(42.0));
+        let b = MaybeOwnedWithoutAltBorrow::Borrowed(&n);
+        let c = MaybeOwnedWithoutAltBorrow::Owned(TestType(33.0));
 
         assert_eq!(a > b, true);
         assert_eq!(b > c, false);
@@ -555,9 +578,9 @@ mod tests {
         struct TestType(i32);
 
         let n = TestType(33);
-        let a = MaybeOwned::Owned(TestType(42));
-        let b = MaybeOwned::Borrowed(&n);
-        let c = MaybeOwned::Owned(TestType(33));
+        let a = MaybeOwnedWithoutAltBorrow::Owned(TestType(42));
+        let b = MaybeOwnedWithoutAltBorrow::Borrowed(&n);
+        let c = MaybeOwnedWithoutAltBorrow::Owned(TestType(33));
 
         assert_eq!(a > b, true);
         assert_eq!(b > c, false);
@@ -569,32 +592,35 @@ mod tests {
         use std::collections::HashMap;
 
         let mut map = HashMap::new();
-        map.insert(MaybeOwned::Owned(42), 33);
+        map.insert(MaybeOwnedWithoutAltBorrow::Owned(42), 33);
 
-        assert_eq!(map.get(&MaybeOwned::Borrowed(&42)), Some(&33));
+        assert_eq!(
+            map.get(&MaybeOwnedWithoutAltBorrow::Borrowed(&42)),
+            Some(&33)
+        );
     }
 
     #[test]
     fn has_borrow() {
-        let v = MaybeOwned::Owned(42);
+        let v = MaybeOwnedWithoutAltBorrow::Owned(42);
         let _ = Borrow::<u8>::borrow(&v);
 
-        let v = MaybeOwnedMut::Owned(42);
+        let v = MaybeOwnedMutWithoutAltBorrow::Owned(42);
         let _ = Borrow::<u8>::borrow(&v);
     }
 
     #[test]
     fn has_borrow_mut() {
-        let mut v = MaybeOwnedMut::Owned(42);
+        let mut v = MaybeOwnedMutWithoutAltBorrow::Owned(42);
         let _ = BorrowMut::<u8>::borrow_mut(&mut v);
     }
 
     #[test]
     fn has_as_ref() {
-        let v: MaybeOwned<u8> = 42.into();
+        let v: MaybeOwnedMutWithoutAltBorrow<u8> = 42.into();
         let _: &u8 = v.as_ref();
 
-        let v: MaybeOwnedMut<u8> = 42.into();
+        let v: MaybeOwnedMutWithoutAltBorrow<u8> = 42.into();
         let _: &u8 = v.as_ref();
     }
 
@@ -608,15 +634,15 @@ mod tests {
         assert_eq!(v.as_mut(), Some(&mut 12));
 
         // uses AsMut
-        let mut v = MaybeOwnedMut::Owned(42);
+        let mut v = MaybeOwnedMutWithoutAltBorrow::Owned(42);
         let _: &mut u8 = v.as_mut();
     }
 
     #[test]
     fn has_display() {
         let n = 33;
-        let a = MaybeOwned::Owned(42);
-        let b = MaybeOwned::Borrowed(&n);
+        let a = MaybeOwnedWithoutAltBorrow::Owned(42);
+        let b = MaybeOwnedWithoutAltBorrow::Borrowed(&n);
 
         let s = format!("{} {}", a, b);
 
@@ -627,7 +653,7 @@ mod tests {
     fn from_cow() {
         use std::borrow::Cow;
 
-        fn test<'a, V: Into<MaybeOwned<'a, i32>>>(v: V, n: i32) {
+        fn test<'a, V: Into<MaybeOwnedWithoutAltBorrow<'a, i32>>>(v: V, n: i32) {
             assert_eq!(*v.into(), n)
         }
 
@@ -645,8 +671,8 @@ mod tests {
         }
 
         let n = 33;
-        test(MaybeOwned::Owned(42), 42);
-        test(MaybeOwned::Borrowed(&n), n);
+        test(MaybeOwnedWithoutAltBorrow::Owned(42), 42);
+        test(MaybeOwnedWithoutAltBorrow::Borrowed(&n), n);
     }
 
     #[test]
@@ -654,13 +680,16 @@ mod tests {
         let as_string = "12";
         //assumption as_string is convertable to u32
         assert_eq!(12u32, as_string.parse().unwrap());
-        assert_eq!(MaybeOwned::Owned(12u32), as_string.parse().unwrap());
+        assert_eq!(
+            MaybeOwnedWithoutAltBorrow::Owned(12u32),
+            as_string.parse().unwrap()
+        );
     }
 
     #[test]
     fn as_ref() {
         let data = TestType::default();
-        let maybe_owned = MaybeOwned::Borrowed(&data);
+        let maybe_owned = MaybeOwnedWithoutAltBorrow::Borrowed(&data);
         let _ref: &TestType = maybe_owned.as_ref();
         assert_eq!(&data as *const _ as usize, _ref as *const _ as usize);
     }
@@ -670,7 +699,7 @@ mod tests {
         use std::borrow::Borrow;
 
         let data = TestType::default();
-        let maybe_owned = MaybeOwned::Borrowed(&data);
+        let maybe_owned = MaybeOwnedWithoutAltBorrow::Borrowed(&data);
         let _ref: &TestType = maybe_owned.borrow();
         assert_eq!(&data as *const _ as usize, _ref as *const _ as usize);
     }
@@ -678,8 +707,8 @@ mod tests {
     #[test]
     fn reborrow_mut() {
         let value = vec![0u32];
-        let mut value = MaybeOwnedMut::Owned(value);
-        let mut reborrow = MaybeOwnedMut::Borrowed(value.deref_mut());
+        let mut value = MaybeOwnedMutWithoutAltBorrow::Owned(value);
+        let mut reborrow = MaybeOwnedMutWithoutAltBorrow::Borrowed(value.deref_mut());
         reborrow.push(1);
         assert_eq!(&[0, 1], &value[..]);
     }
@@ -687,7 +716,7 @@ mod tests {
     #[test]
     fn to_ref_borrowed() {
         let data = TestType::default();
-        let maybe_owned = MaybeOwned::Borrowed(&data);
+        let maybe_owned = MaybeOwnedWithoutAltBorrow::Borrowed(&data);
         let referenced = maybe_owned.to_ref();
         assert_eq!(maybe_owned, referenced);
         assert!(!referenced.is_owned());
@@ -695,7 +724,7 @@ mod tests {
 
     #[test]
     fn to_ref_owned() {
-        let maybe_owned = MaybeOwned::Owned(TestType::default());
+        let maybe_owned = MaybeOwnedWithoutAltBorrow::Owned(TestType::default());
         let referenced = maybe_owned.to_ref();
         assert_eq!(maybe_owned, referenced);
         assert!(!referenced.is_owned());
@@ -704,7 +733,7 @@ mod tests {
     #[test]
     fn clone_mut_borrowed() {
         let mut data = TestType::default();
-        let mut maybe_owned = MaybeOwnedMut::Borrowed(&mut data);
+        let mut maybe_owned = MaybeOwnedMutWithoutAltBorrow::Borrowed(&mut data);
         let mut referenced = maybe_owned.to_mut();
         assert_eq!(referenced.deref_mut(), &mut TestType::default());
         assert!(!referenced.is_owned());
@@ -712,7 +741,7 @@ mod tests {
 
     #[test]
     fn clone_mut_owned() {
-        let mut maybe_owned = MaybeOwnedMut::Owned(TestType::default());
+        let mut maybe_owned = MaybeOwnedMutWithoutAltBorrow::Owned(TestType::default());
         let mut cloned = maybe_owned.to_mut();
         assert_eq!(cloned.deref_mut(), &mut TestType::default());
         assert!(!cloned.is_owned());
