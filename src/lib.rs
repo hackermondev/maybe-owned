@@ -142,7 +142,7 @@ use std::str::FromStr;
 /// far reaching specialization in rust and is therefore not done
 /// for now.
 #[derive(Debug)]
-pub enum MaybeOwned<'a, T: 'a, R: 'a = T> {
+pub enum MaybeOwned<'a, T: 'a, R: 'a + ?Sized = T> {
     /// owns T
     Owned(T),
     /// has a reference to T
@@ -165,7 +165,7 @@ pub type MaybeOwnedWithoutAltBorrow<'a, T> = MaybeOwned<'a, T>;
 /// can directly use `+=` on the `&mut` contained in the
 /// `Borrowed` variant!
 #[derive(Debug)]
-pub enum MaybeOwnedMut<'a, T: 'a, R: 'a = T> {
+pub enum MaybeOwnedMut<'a, T: 'a, R: 'a + ?Sized = T> {
     /// owns T
     Owned(T),
     /// has a reference to T
