@@ -176,7 +176,7 @@ pub type MaybeOwnedMutWithoutAltBorrow<'a, T> = MaybeOwnedMut<'a, T>;
 
 macro_rules! common_impls {
     ($Name:ident) => {
-        impl<T, R> $Name<'_, T, R> {
+        impl<T, R: ?Sized> $Name<'_, T, R> {
             /// Returns true if the data is owned else false.
             pub fn is_owned(&self) -> bool {
                 match self {
@@ -186,17 +186,20 @@ macro_rules! common_impls {
             }
         }
 
-        impl<T> $Name<'_, T> {
+        impl<T, R: ?Sized> $Name<'_, T, R>
+        where  
+            T: Borrow<R>
+        {
             /// Returns a new `MaybeOwned::Borrowed` without cloning the data.
-            pub fn to_ref(&self) -> MaybeOwned<'_, T> {
+            pub fn to_ref(&self) -> MaybeOwned<'_, T, R> {
                 match self {
-                    Self::Owned(v) => MaybeOwned::Borrowed(v),
+                    Self::Owned(v) => MaybeOwned::Borrowed(v.borrow()),
                     Self::Borrowed(v) => MaybeOwned::Borrowed(v),
                 }
             }
         }
 
-        impl<T: Clone, R: ToOwned<Owned = T>> $Name<'_, T, R> {
+        impl<T: Clone, R: ToOwned<Owned = T> + ?Sized> $Name<'_, T, R> {
             /// Return the contained data in it's owned form.
             ///
             /// If it's borrowed this will clone it.
@@ -250,7 +253,7 @@ macro_rules! common_impls {
             }
         }
 
-        impl<T, R> Deref for $Name<'_, T, R>
+        impl<T, R: ?Sized> Deref for $Name<'_, T, R>
         where
             T: Borrow<R>,
         {
@@ -264,7 +267,7 @@ macro_rules! common_impls {
             }
         }
 
-        impl<T, R> AsRef<R> for $Name<'_, T, R>
+        impl<T, R: ?Sized> AsRef<R> for $Name<'_, T, R>
         where
             T: Borrow<R>,
         {
@@ -273,13 +276,13 @@ macro_rules! common_impls {
             }
         }
 
-        impl<T> From<T> for $Name<'_, T, T> {
+        impl<T> From<T> for $Name<'_, T> {
             fn from(v: T) -> Self {
                 Self::Owned(v)
             }
         }
 
-        impl<T, R> Borrow<R> for $Name<'_, T, R>
+        impl<T, R: ?Sized> Borrow<R> for $Name<'_, T, R>
         where
             T: Borrow<R>,
         {
@@ -288,7 +291,7 @@ macro_rules! common_impls {
             }
         }
 
-        impl<T: Default, R> Default for $Name<'_, T, R> {
+        impl<T: Default, R: ?Sized> Default for $Name<'_, T, R> {
             fn default() -> Self {
                 Self::Owned(T::default())
             }
@@ -303,7 +306,7 @@ macro_rules! common_impls {
 
         impl<'a, T: Eq> Eq for $Name<'a, T> {}
 
-        impl<T: FromStr, R> FromStr for $Name<'_, T, R> {
+        impl<T: FromStr, R: ?Sized> FromStr for $Name<'_, T, R> {
             type Err = T::Err;
 
             fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -325,7 +328,7 @@ macro_rules! common_impls {
             }
         }
 
-        impl<T, R: Hash> Hash for $Name<'_, T, R>
+        impl<T, R: Hash + ?Sized> Hash for $Name<'_, T, R>
         where
             T: Borrow<R>,
         {
@@ -335,7 +338,7 @@ macro_rules! common_impls {
             }
         }
 
-        impl<'a, T, R: fmt::Display> fmt::Display for $Name<'a, T, R>
+        impl<'a, T, R: fmt::Display + ?Sized> fmt::Display for $Name<'a, T, R>
         where
             T: Borrow<R>,
         {
@@ -349,19 +352,19 @@ macro_rules! common_impls {
 common_impls!(MaybeOwned);
 common_impls!(MaybeOwnedMut);
 
-impl<'a, T, R> From<&'a R> for MaybeOwned<'a, T, R> {
+impl<'a, T, R: ?Sized> From<&'a R> for MaybeOwned<'a, T, R> {
     fn from(v: &'a R) -> Self {
         Self::Borrowed(v)
     }
 }
 
-impl<'a, T, R> From<&'a mut R> for MaybeOwnedMut<'a, T, R> {
+impl<'a, T, R: ?Sized> From<&'a mut R> for MaybeOwnedMut<'a, T, R> {
     fn from(v: &'a mut R) -> Self {
         Self::Borrowed(v)
     }
 }
 
-impl<'a, T, R: ToOwned<Owned = T>> From<Cow<'a, R>> for MaybeOwned<'a, T, R> {
+impl<'a, T, R: ToOwned<Owned = T> + ?Sized> From<Cow<'a, R>> for MaybeOwned<'a, T, R> {
     fn from(cow: Cow<'a, R>) -> MaybeOwned<'a, T, R> {
         match cow {
             Cow::Owned(v) => MaybeOwned::Owned(v),
@@ -370,7 +373,7 @@ impl<'a, T, R: ToOwned<Owned = T>> From<Cow<'a, R>> for MaybeOwned<'a, T, R> {
     }
 }
 
-impl<'a, T, R: ToOwned<Owned = T>> From<MaybeOwned<'a, T, R>> for Cow<'a, R> {
+impl<'a, T, R: ToOwned<Owned = T> + ?Sized> From<MaybeOwned<'a, T, R>> for Cow<'a, R> {
     fn from(container: MaybeOwned<'a, T, R>) -> Cow<'a, R> {
         match container {
             MaybeOwned::Owned(v) => Cow::Owned(v),
@@ -379,7 +382,7 @@ impl<'a, T, R: ToOwned<Owned = T>> From<MaybeOwned<'a, T, R>> for Cow<'a, R> {
     }
 }
 
-impl<T: Clone, R> Clone for MaybeOwned<'_, T, R> {
+impl<T: Clone, R: ?Sized> Clone for MaybeOwned<'_, T, R> {
     fn clone(&self) -> Self {
         match self {
             Self::Owned(v) => Self::Owned(v.clone()),
@@ -388,7 +391,7 @@ impl<T: Clone, R> Clone for MaybeOwned<'_, T, R> {
     }
 }
 
-impl<T, R> MaybeOwned<'_, T, R> {
+impl<T, R: ?Sized> MaybeOwned<'_, T, R> {
     /// Returns a `&mut` if possible.
     ///
     /// If the internal representation is borrowed (`&T`) then
@@ -401,7 +404,7 @@ impl<T, R> MaybeOwned<'_, T, R> {
     }
 }
 
-impl<T, R> DerefMut for MaybeOwnedMut<'_, T, R>
+impl<T, R: ?Sized> DerefMut for MaybeOwnedMut<'_, T, R>
 where
     T: BorrowMut<R>,
 {
