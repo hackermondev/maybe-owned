@@ -187,8 +187,8 @@ macro_rules! common_impls {
         }
 
         impl<T, R: ?Sized> $Name<'_, T, R>
-        where  
-            T: Borrow<R>
+        where
+            T: Borrow<R>,
         {
             /// Returns a new `MaybeOwned::Borrowed` without cloning the data.
             pub fn to_ref(&self) -> MaybeOwned<'_, T, R> {
@@ -297,14 +297,19 @@ macro_rules! common_impls {
             }
         }
 
-        impl<'b, A: PartialEq<B>, B> PartialEq<$Name<'b, B>> for $Name<'_, A> {
+        impl<'b, A: PartialEq<B>, B, X1: PartialEq<X2> + ?Sized, X2: ?Sized>
+            PartialEq<$Name<'b, B, X2>> for $Name<'_, A, X1>
+        where
+            A: Borrow<X1>,
+            B: Borrow<X2>,
+        {
             #[inline]
-            fn eq(&self, other: &$Name<'b, B>) -> bool {
+            fn eq(&self, other: &$Name<'b, B, X2>) -> bool {
                 PartialEq::eq(self.deref(), other.deref())
             }
         }
 
-        impl<'a, T: Eq> Eq for $Name<'a, T> {}
+        impl<'a, T: Eq, R: Eq + ?Sized> Eq for $Name<'a, T, R> where T: Borrow<R> {}
 
         impl<T: FromStr, R: ?Sized> FromStr for $Name<'_, T, R> {
             type Err = T::Err;
